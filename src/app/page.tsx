@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { createBrowserSupabaseClient } from "@/lib/supabase/client";
-import AuthOnboarding from "@/components/AuthOnboarding";
+import { createClient } from "@/lib/supabase/client";
+import { AuthOnboarding } from "@/components/AuthOnboarding";
 
 interface Profile {
   id: string;
   full_name: string;
   branch: string;
-  semester: number;
+  semester: string | number;
   college: string;
 }
 
@@ -17,8 +17,8 @@ interface Subject {
   user_id: string;
   code: string;
   name: string;
-  attended: number;
-  total: number;
+  credits: number;
+  attendance_pct: number;
 }
 
 interface Assignment {
@@ -35,27 +35,8 @@ interface ChatMessage {
   content: string;
 }
 
-function getAttendanceStats(attended: number, total: number, target = 0.75) {
-  const pct = total === 0 ? 100 : Math.round((attended / total) * 100);
-  if (total === 0) return { pct: 100, status: "safe" as const, note: "No classes yet" };
-  if (attended / total >= target) {
-    const canMiss = Math.floor(attended / target - total);
-    return {
-      pct,
-      status: "safe" as const,
-      note: canMiss > 0 ? `Can miss ${canMiss} class${canMiss === 1 ? "" : "es"}` : "Right on 75%",
-    };
-  }
-  const need = Math.ceil((target * total - attended) / (1 - target));
-  return {
-    pct,
-    status: "low" as const,
-    note: `Attend next ${need} class${need === 1 ? "" : "es"} for 75%`,
-  };
-}
-
 export default function HomePage() {
-  const supabase = createBrowserSupabaseClient();
+  const supabase = createClient();
 
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
@@ -66,8 +47,8 @@ export default function HomePage() {
   // New Subject form
   const [subCode, setSubCode] = useState("");
   const [subName, setSubName] = useState("");
-  const [subAttended, setSubAttended] = useState("0");
-  const [subTotal, setSubTotal] = useState("0");
+  const [subCredits, setSubCredits] = useState("3");
+  const [subAttendance, setSubAttendance] = useState("100");
 
   // New Assignment form
   const [assTitle, setAssTitle] = useState("");
@@ -84,18 +65,20 @@ export default function HomePage() {
       const [profRes, subRes, assRes] = await Promise.all([
         supabase.from("profiles").select("*").eq("id", uid).maybeSingle(),
         supabase.from("subjects").select("*").eq("user_id", uid).order("code"),
-        supabase.from("assignments").select("*").eq("user_id", uid).order("created_at", { ascending: false }),
+        supabase
+          .from("assignments")
+          .select("*")
+          .eq("user_id", uid)
+          .order("created_at", { ascending: false }),
       ]);
 
-      setProfile(profRes.data ?? null);
+      setProfile((profRes.data as Profile | null) ?? null);
       const subData = (subRes.data ?? []) as Subject[];
       setSubjects(subData);
-      if (subData.length > 0 && !assSubjectId) {
-        setAssSubjectId(subData[0].id);
-      }
+      setAssSubjectId((prev) => prev || (subData.length > 0 ? subData[0].id : ""));
       setAssignments((assRes.data ?? []) as Assignment[]);
     },
-    [supabase, assSubjectId]
+    [supabase]
   );
 
   useEffect(() => {
@@ -109,17 +92,19 @@ export default function HomePage() {
       setLoading(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (session?.user) {
-        setUserId(session.user.id);
-        await loadData(session.user.id);
-      } else {
-        setUserId(null);
-        setProfile(null);
-        setSubjects([]);
-        setAssignments([]);
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      async (_event, session) => {
+        if (session?.user) {
+          setUserId(session.user.id);
+          await loadData(session.user.id);
+        } else {
+          setUserId(null);
+          setProfile(null);
+          setSubjects([]);
+          setAssignments([]);
+        }
       }
-    });
+    );
 
     return () => {
       mounted = false;
@@ -130,30 +115,34 @@ export default function HomePage() {
   async function handleAddSubject(e: React.FormEvent) {
     e.preventDefault();
     if (!userId || !subCode.trim() || !subName.trim()) return;
-    const attended = Math.max(0, Number(subAttended) || 0);
-    const total = Math.max(attended, Number(subTotal) || 0);
+
+    const credits = Math.max(1, Number(subCredits) || 3);
+    const attendance_pct = Math.min(100, Math.max(0, Number(subAttendance) || 0));
 
     const { error } = await supabase.from("subjects").insert({
       user_id: userId,
       code: subCode.trim().toUpperCase(),
       name: subName.trim(),
-      attended,
-      total,
+      credits,
+      attendance_pct,
     });
+
     if (!error) {
       setSubCode("");
       setSubName("");
-      setSubAttended("0");
-      setSubTotal("0");
+      setSubCredits("3");
+      setSubAttendance("100");
       await loadData(userId);
     }
   }
 
-  async function handleAttendanceChange(sub: Subject, type: "attended" | "missed") {
+  async function handleUpdateAttendance(sub: Subject, newPct: number) {
     if (!userId) return;
-    const attended = type === "attended" ? sub.attended + 1 : sub.attended;
-    const total = sub.total + 1;
-    await supabase.from("subjects").update({ attended, total }).eq("id", sub.id);
+    const clamped = Math.min(100, Math.max(0, Math.round(newPct)));
+    await supabase
+      .from("subjects")
+      .update({ attendance_pct: clamped })
+      .eq("id", sub.id);
     await loadData(userId);
   }
 
@@ -166,6 +155,7 @@ export default function HomePage() {
   async function handleAddAssignment(e: React.FormEvent) {
     e.preventDefault();
     if (!userId || !assTitle.trim()) return;
+
     await supabase.from("assignments").insert({
       user_id: userId,
       subject_id: assSubjectId || null,
@@ -179,7 +169,10 @@ export default function HomePage() {
 
   async function handleToggleAssignment(ass: Assignment) {
     if (!userId) return;
-    await supabase.from("assignments").update({ completed: !ass.completed }).eq("id", ass.id);
+    await supabase
+      .from("assignments")
+      .update({ completed: !ass.completed })
+      .eq("id", ass.id);
     await loadData(userId);
   }
 
@@ -192,27 +185,28 @@ export default function HomePage() {
   async function handleSendChat(e: React.FormEvent) {
     e.preventDefault();
     if (!chatInput.trim() || chatLoading) return;
+
     const message = chatInput.trim();
     setChatInput("");
     setChatMessages((prev) => [...prev, { role: "user", content: message }]);
     setChatLoading(true);
+
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message,
-          context: {
-            profile,
-            subjects,
-            assignments,
-          },
+          context: { profile, subjects, assignments },
         }),
       });
       const data = await res.json();
       setChatMessages((prev) => [
         ...prev,
-        { role: "assistant", content: data.reply || data.error || "No response received." },
+        {
+          role: "assistant",
+          content: data.reply || data.error || "No response received.",
+        },
       ]);
     } catch {
       setChatMessages((prev) => [
@@ -236,40 +230,61 @@ export default function HomePage() {
     );
   }
 
-  if (!userId || !profile) {
+  if (!userId) {
     return (
       <AuthOnboarding
+        mode="login"
         onComplete={() => {
-          if (userId) loadData(userId);
+          supabase.auth.getUser().then(({ data }) => {
+            if (data.user) {
+              setUserId(data.user.id);
+              loadData(data.user.id);
+            }
+          });
         }}
       />
     );
   }
 
-  const totalAttended = subjects.reduce((sum, s) => sum + s.attended, 0);
-  const totalClasses = subjects.reduce((sum, s) => sum + s.total, 0);
-  const overall = getAttendanceStats(totalAttended, totalClasses);
+  if (!profile) {
+    return (
+      <AuthOnboarding
+        mode="onboarding"
+        userId={userId}
+        onComplete={() => loadData(userId)}
+      />
+    );
+  }
+
+  const avgAttendance =
+    subjects.length === 0
+      ? 100
+      : Math.round(
+          subjects.reduce((sum, s) => sum + (Number(s.attendance_pct) || 0), 0) /
+            subjects.length
+        );
 
   return (
     <main className="min-h-screen bg-[#070a14] text-slate-100 p-6 md:p-10">
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Header */}
-        <header className="flex items-center justify-between border-b border-slate-800 pb-4">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">CampusOS</h1>
             <p className="text-sm text-slate-400">
-              {profile.full_name} · {profile.branch} · Sem {profile.semester} · {profile.college}
+              {profile.full_name} · {profile.branch} · Sem {profile.semester} ·{" "}
+              {profile.college}
             </p>
           </div>
           <div className="flex items-center gap-3">
             <span
               className={`text-xs px-3 py-1 rounded-full font-medium ${
-                overall.status === "safe"
+                avgAttendance >= 75
                   ? "bg-emerald-500/15 text-emerald-400"
                   : "bg-rose-500/15 text-rose-400"
               }`}
             >
-              Overall: {overall.pct}% ({totalAttended}/{totalClasses})
+              Avg Attendance: {avgAttendance}%
             </span>
             <button
               onClick={handleSignOut}
@@ -280,10 +295,15 @@ export default function HomePage() {
           </div>
         </header>
 
-        {/* Add Subject */}
+        {/* Subjects & Attendance */}
         <section className="bg-[#0e1424] border border-slate-800 rounded-xl p-5 space-y-4">
-          <h2 className="text-lg font-semibold">Your Subjects & Attendance Calculator</h2>
-          <form onSubmit={handleAddSubject} className="grid grid-cols-1 md:grid-cols-5 gap-3">
+          <h2 className="text-lg font-semibold">
+            Your Subjects & Attendance Tracker
+          </h2>
+          <form
+            onSubmit={handleAddSubject}
+            className="grid grid-cols-1 md:grid-cols-5 gap-3"
+          >
             <input
               value={subCode}
               onChange={(e) => setSubCode(e.target.value)}
@@ -301,18 +321,22 @@ export default function HomePage() {
             <div className="flex gap-2">
               <input
                 type="number"
-                min="0"
-                value={subAttended}
-                onChange={(e) => setSubAttended(e.target.value)}
-                placeholder="Att."
+                min="1"
+                max="10"
+                value={subCredits}
+                onChange={(e) => setSubCredits(e.target.value)}
+                placeholder="Cr."
+                title="Credits"
                 className="w-1/2 bg-[#070a14] border border-slate-700 rounded-lg px-2 py-2 text-sm"
               />
               <input
                 type="number"
                 min="0"
-                value={subTotal}
-                onChange={(e) => setSubTotal(e.target.value)}
-                placeholder="Tot."
+                max="100"
+                value={subAttendance}
+                onChange={(e) => setSubAttendance(e.target.value)}
+                placeholder="%"
+                title="Attendance %"
                 className="w-1/2 bg-[#070a14] border border-slate-700 rounded-lg px-2 py-2 text-sm"
               />
             </div>
@@ -326,12 +350,13 @@ export default function HomePage() {
 
           {subjects.length === 0 ? (
             <p className="text-sm text-slate-400 pt-2">
-              No subjects yet. Add your own courses above to start tracking attendance.
+              No subjects yet. Add your own courses above to start tracking
+              attendance.
             </p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
               {subjects.map((sub) => {
-                const stats = getAttendanceStats(sub.attended, sub.total);
+                const isSafe = sub.attendance_pct >= 75;
                 return (
                   <div
                     key={sub.id}
@@ -339,7 +364,9 @@ export default function HomePage() {
                   >
                     <div className="flex items-start justify-between">
                       <div>
-                        <p className="text-xs text-slate-400">{sub.code}</p>
+                        <p className="text-xs text-slate-400">
+                          {sub.code} · {sub.credits} credits
+                        </p>
                         <h3 className="font-semibold">{sub.name}</h3>
                       </div>
                       <button
@@ -352,25 +379,31 @@ export default function HomePage() {
                     <div>
                       <p
                         className={`text-sm font-medium ${
-                          stats.status === "safe" ? "text-emerald-400" : "text-rose-400"
+                          isSafe ? "text-emerald-400" : "text-rose-400"
                         }`}
                       >
-                        {stats.pct}% ({sub.attended}/{sub.total})
+                        {sub.attendance_pct}% attendance
                       </p>
-                      <p className="text-xs text-slate-400">{stats.note}</p>
+                      <p className="text-xs text-slate-400">
+                        {isSafe ? "Above 75% target" : "Below 75% target"}
+                      </p>
                     </div>
                     <div className="flex gap-2">
                       <button
-                        onClick={() => handleAttendanceChange(sub, "attended")}
-                        className="flex-1 text-xs bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-700/40 rounded-lg py-1.5"
-                      >
-                        + Attended
-                      </button>
-                      <button
-                        onClick={() => handleAttendanceChange(sub, "missed")}
+                        onClick={() =>
+                          handleUpdateAttendance(sub, sub.attendance_pct - 1)
+                        }
                         className="flex-1 text-xs bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-700/40 rounded-lg py-1.5"
                       >
-                        + Missed
+                        -1%
+                      </button>
+                      <button
+                        onClick={() =>
+                          handleUpdateAttendance(sub, sub.attendance_pct + 1)
+                        }
+                        className="flex-1 text-xs bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-700/40 rounded-lg py-1.5"
+                      >
+                        +1%
                       </button>
                     </div>
                   </div>
@@ -383,7 +416,10 @@ export default function HomePage() {
         {/* Assignments */}
         <section className="bg-[#0e1424] border border-slate-800 rounded-xl p-5 space-y-4">
           <h2 className="text-lg font-semibold">Assignments</h2>
-          <form onSubmit={handleAddAssignment} className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <form
+            onSubmit={handleAddAssignment}
+            className="grid grid-cols-1 md:grid-cols-4 gap-3"
+          >
             <input
               value={assTitle}
               onChange={(e) => setAssTitle(e.target.value)}
@@ -434,10 +470,16 @@ export default function HomePage() {
                       checked={ass.completed}
                       onChange={() => handleToggleAssignment(ass)}
                     />
-                    <span className={ass.completed ? "line-through text-slate-500" : ""}>
+                    <span
+                      className={
+                        ass.completed ? "line-through text-slate-500" : ""
+                      }
+                    >
                       {ass.title}
                     </span>
-                    <span className="text-xs text-slate-500">· {ass.due_date}</span>
+                    <span className="text-xs text-slate-500">
+                      · {ass.due_date}
+                    </span>
                   </label>
                   <button
                     onClick={() => handleDeleteAssignment(ass.id)}
@@ -457,13 +499,16 @@ export default function HomePage() {
           <div className="bg-[#070a14] border border-slate-800 rounded-lg p-3 h-48 overflow-y-auto space-y-2 text-sm">
             {chatMessages.length === 0 ? (
               <p className="text-slate-500">
-                Ask about your attendance, upcoming assignments, or a study plan...
+                Ask about your attendance, upcoming assignments, or a study
+                plan...
               </p>
             ) : (
               chatMessages.map((msg, i) => (
                 <div
                   key={i}
-                  className={msg.role === "user" ? "text-indigo-300" : "text-slate-200"}
+                  className={
+                    msg.role === "user" ? "text-indigo-300" : "text-slate-200"
+                  }
                 >
                   <strong>{msg.role === "user" ? "You: " : "AI: "}</strong>
                   {msg.content}

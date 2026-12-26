@@ -64,110 +64,105 @@ export function AuthOnboarding({ mode, userId, onComplete }: Props) {
       return;
     }
 
-    // Seed starter subjects once for a brand-new student
-    const { count } = await supabase
-      .from("subjects")
-      .select("*", { count: "exact", head: true })
-      .eq("user_id", userId);
-
-    if (!count || count === 0) {
-      await supabase.from("subjects").insert([
-        { user_id: userId, code: "CS301", name: "DBMS", credits: 4, attendance_pct: 82 },
-        { user_id: userId, code: "CS302", name: "Operating Systems", credits: 4, attendance_pct: 78 },
-        { user_id: userId, code: "CS303", name: "Computer Networks", credits: 3, attendance_pct: 88 },
-      ]);
-    }
-
     setLoading(false);
     onComplete();
   }
 
   if (mode === "onboarding") {
     return (
+      <main className="min-h-screen bg-[#070a14] flex items-center justify-center p-6">
+        <form
+          onSubmit={handleProfileSave}
+          className="w-full max-w-md space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-6"
+        >
+          <h2 className="text-lg font-semibold text-white">
+            Complete Your Student Profile
+          </h2>
+          <input
+            required
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder="Full name"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          <input
+            required
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+            placeholder="Branch (e.g., CSE)"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          <input
+            required
+            value={semester}
+            onChange={(e) => setSemester(e.target.value)}
+            placeholder="Semester (e.g., 4th)"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          <input
+            required
+            value={college}
+            onChange={(e) => setCollege(e.target.value)}
+            placeholder="College / University"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+          <button
+            disabled={loading}
+            type="submit"
+            className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+          >
+            {loading ? "Saving..." : "Save & Enter CampusOS"}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-[#070a14] flex items-center justify-center p-6">
       <form
-        onSubmit={handleProfileSave}
-        className="mx-auto max-w-md space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-6"
+        onSubmit={handleAuth}
+        className="w-full max-w-md space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-6"
       >
-        <h2 className="text-lg font-semibold text-white">Complete Your Student Profile</h2>
+        <h2 className="text-lg font-semibold text-white">
+          {isSignUp ? "Create Account" : "Sign In"}
+        </h2>
         <input
           required
-          value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
-          placeholder="Full name"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="Student email"
           className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
         />
         <input
           required
-          value={branch}
-          onChange={(e) => setBranch(e.target.value)}
-          placeholder="Branch (e.g., CSE)"
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-        />
-        <input
-          required
-          value={semester}
-          onChange={(e) => setSemester(e.target.value)}
-          placeholder="Semester (e.g., 5th)"
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-        />
-        <input
-          required
-          value={college}
-          onChange={(e) => setCollege(e.target.value)}
-          placeholder="College / University"
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Password (6+ chars)"
           className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
         />
         {error && <p className="text-xs text-rose-400">{error}</p>}
         <button
           disabled={loading}
           type="submit"
-          className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+          className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
         >
-          {loading ? "Saving..." : "Save & Enter CampusOS"}
+          {loading ? "Please wait..." : isSignUp ? "Sign Up" : "Log In"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsSignUp((v) => !v)}
+          className="w-full text-xs text-slate-400 hover:text-white"
+        >
+          {isSignUp
+            ? "Already have an account? Log in"
+            : "New student? Create an account"}
         </button>
       </form>
-    );
-  }
-
-  return (
-    <form
-      onSubmit={handleAuth}
-      className="mx-auto max-w-md space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-6"
-    >
-      <h2 className="text-lg font-semibold text-white">
-        {isSignUp ? "Create Account" : "Sign In"}
-      </h2>
-      <input
-        required
-        type="email"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        placeholder="Student email"
-        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-      />
-      <input
-        required
-        type="password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        placeholder="Password (6+ chars)"
-        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-      />
-      {error && <p className="text-xs text-rose-400">{error}</p>}
-      <button
-        disabled={loading}
-        type="submit"
-        className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-      >
-        {loading ? "Please wait..." : isSignUp ? "Sign Up" : "Log In"}
-      </button>
-      <button
-        type="button"
-        onClick={() => setIsSignUp((v) => !v)}
-        className="w-full text-xs text-slate-400 hover:text-white"
-      >
-        {isSignUp ? "Already have an account? Log in" : "New student? Create an account"}
-      </button>
-    </form>
+    </main>
   );
 }
+export default AuthOnboarding;
