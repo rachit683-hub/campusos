@@ -6,6 +6,26 @@ type ChatTurn = {
   content: string;
 };
 
+type StudentContext = {
+  profile?: {
+    full_name?: string;
+    branch?: string;
+    semester?: string | number;
+    college?: string;
+  } | null;
+  subjects?: Array<{
+    code?: string;
+    name?: string;
+    credits?: number;
+    attendance_pct?: number;
+  }>;
+  assignments?: Array<{
+    title?: string;
+    due_date?: string;
+    completed?: boolean;
+  }>;
+};
+
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 15;
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -22,6 +42,44 @@ function checkRateLimit(key: string): boolean {
   return true;
 }
 
+function buildSystemInstruction(ctx?: StudentContext): string {
+  const base =
+    "You are CampusOS Study Assistant. Give concise, accurate academic help.";
+
+  if (!ctx) return base;
+
+  const lines: string[] = [base];
+
+  if (ctx.profile) {
+    const p = ctx.profile;
+    lines.push(
+      `Student: ${p.full_name ?? "Unknown"} | ${p.branch ?? ""} | Sem ${p.semester ?? ""} | ${p.college ?? ""}`
+    );
+  }
+
+  if (Array.isArray(ctx.subjects) && ctx.subjects.length > 0) {
+    const subs = ctx.subjects
+      .slice(0, 15)
+      .map(
+        (s) =>
+          `${s.code ?? ""} ${s.name ?? ""} (${s.attendance_pct ?? 0}%, ${s.credits ?? 0} cr)`
+      )
+      .join("; ");
+    lines.push(`Subjects: ${subs}`);
+  }
+
+  if (Array.isArray(ctx.assignments) && ctx.assignments.length > 0) {
+    const pending = ctx.assignments
+      .filter((a) => !a.completed)
+      .slice(0, 15)
+      .map((a) => `${a.title ?? ""} (due ${a.due_date ?? "TBD"})`)
+      .join("; ");
+    if (pending) lines.push(`Pending assignments: ${pending}`);
+  }
+
+  return lines.join("\n").slice(0, 2000);
+}
+
 export async function POST(req: NextRequest) {
   const supabase = await createServerSupabaseClient();
   const {
@@ -32,6 +90,7 @@ export async function POST(req: NextRequest) {
     message?: string;
     history?: ChatTurn[];
     apiKey?: string;
+    context?: StudentContext;
   } | null;
 
   const message = body?.message?.trim() ?? "";
@@ -55,7 +114,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const rateKey = user ? `user:${user.id}` : `ip:${req.headers.get("x-forwarded-for") ?? "anon"}`;
+  const rateKey = user
+    ? `user:${user.id}`
+    : `ip:${req.headers.get("x-forwarded-for") ?? "anon"}`;
   if (!checkRateLimit(rateKey)) {
     return NextResponse.json(
       { error: "Rate limit exceeded. Try again in a minute." },
@@ -93,11 +154,7 @@ export async function POST(req: NextRequest) {
       },
       body: JSON.stringify({
         systemInstruction: {
-          parts: [
-            {
-              text: "You are CampusOS Study Assistant. Give concise, accurate academic help.",
-            },
-          ],
+          parts: [{ text: buildSystemInstruction(body?.context) }],
         },
         contents,
       }),
