@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -33,11 +34,17 @@ const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 function checkRateLimit(key: string): boolean {
   const now = Date.now();
   const entry = rateLimitMap.get(key);
+
   if (!entry || now > entry.resetAt) {
-    rateLimitMap.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    rateLimitMap.set(key, {
+      count: 1,
+      resetAt: now + RATE_LIMIT_WINDOW_MS,
+    });
     return true;
   }
+
   if (entry.count >= RATE_LIMIT_MAX) return false;
+
   entry.count += 1;
   return true;
 }
@@ -52,6 +59,7 @@ function buildSystemInstruction(ctx?: StudentContext): string {
 
   if (ctx.profile) {
     const p = ctx.profile;
+
     lines.push(
       `Student: ${p.full_name ?? "Unknown"} | ${p.branch ?? ""} | Sem ${p.semester ?? ""} | ${p.college ?? ""}`
     );
@@ -65,6 +73,7 @@ function buildSystemInstruction(ctx?: StudentContext): string {
           `${s.code ?? ""} ${s.name ?? ""} (${s.attendance_pct ?? 0}%, ${s.credits ?? 0} cr)`
       )
       .join("; ");
+
     lines.push(`Subjects: ${subs}`);
   }
 
@@ -74,7 +83,10 @@ function buildSystemInstruction(ctx?: StudentContext): string {
       .slice(0, 15)
       .map((a) => `${a.title ?? ""} (due ${a.due_date ?? "TBD"})`)
       .join("; ");
-    if (pending) lines.push(`Pending assignments: ${pending}`);
+
+    if (pending) {
+      lines.push(`Pending assignments: ${pending}`);
+    }
   }
 
   return lines.join("\n").slice(0, 2000);
@@ -82,6 +94,7 @@ function buildSystemInstruction(ctx?: StudentContext): string {
 
 export async function POST(req: NextRequest) {
   const supabase = await createServerSupabaseClient();
+
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -98,13 +111,19 @@ export async function POST(req: NextRequest) {
 
   if (!user && !byokKey) {
     return NextResponse.json(
-      { error: "Sign in or provide a Gemini API key to use the assistant." },
+      {
+        error:
+          "Sign in or provide a Gemini API key to use the assistant.",
+      },
       { status: 401 }
     );
   }
 
   if (!message) {
-    return NextResponse.json({ error: "Message is required." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Message is required." },
+      { status: 400 }
+    );
   }
 
   if (message.length > 2000) {
@@ -117,6 +136,7 @@ export async function POST(req: NextRequest) {
   const rateKey = user
     ? `user:${user.id}`
     : `ip:${req.headers.get("x-forwarded-for") ?? "anon"}`;
+
   if (!checkRateLimit(rateKey)) {
     return NextResponse.json(
       { error: "Rate limit exceeded. Try again in a minute." },
@@ -125,6 +145,7 @@ export async function POST(req: NextRequest) {
   }
 
   const apiKey = byokKey || process.env.GEMINI_API_KEY;
+
   if (!apiKey) {
     return NextResponse.json(
       { error: "Server Gemini API key is not configured." },
@@ -135,17 +156,24 @@ export async function POST(req: NextRequest) {
   const safeHistory = Array.isArray(body?.history)
     ? body.history.slice(-6).map((turn) => ({
         role: turn.role === "assistant" ? "model" : "user",
-        parts: [{ text: String(turn.content ?? "").slice(0, 2000) }],
+        parts: [
+          {
+            text: String(turn.content ?? "").slice(0, 2000),
+          },
+        ],
       }))
     : [];
 
   const contents = [
     ...safeHistory,
-    { role: "user", parts: [{ text: message }] },
+    {
+      role: "user",
+      parts: [{ text: message }],
+    },
   ];
 
   const geminiRes = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
     {
       method: "POST",
       headers: {
@@ -163,13 +191,18 @@ export async function POST(req: NextRequest) {
 
   if (!geminiRes.ok) {
     const details = await geminiRes.text();
+
     return NextResponse.json(
-      { error: "Gemini request failed.", details },
+      {
+        error: "Gemini request failed.",
+        details,
+      },
       { status: geminiRes.status }
     );
   }
 
   const data = await geminiRes.json();
+
   const reply =
     data?.candidates?.[0]?.content?.parts
       ?.map((p: { text?: string }) => p.text ?? "")
